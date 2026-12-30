@@ -1,0 +1,61 @@
+
+workflows:
+  samgram-unsigned:
+    name: SamGram Unsigned IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    environment:
+      xcode: latest
+
+    scripts:
+      - name: Generate Xcode project if needed
+        script: |
+          if [ ! -d "SamGram.xcodeproj" ]; then
+            if [ -f "project.yml" ] || [ -f "Project.yml" ]; then
+              brew install xcodegen
+              if [ -f "project.yml" ]; then
+                xcodegen generate --spec project.yml
+              else
+                xcodegen generate --spec Project.yml
+              fi
+            else
+              echo "ERROR: SamGram.xcodeproj or project.yml not found"
+              exit 1
+            fi
+          fi
+
+      - name: Build unsigned iOS app
+        script: |
+          xcodebuild \
+            -project "SamGram.xcodeproj" \
+            -scheme "SamGram" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        script: |
+          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos \
+            -maxdepth 1 -name "*.app" -type d | head -n 1)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Compiled .app not found"
+            exit 1
+          fi
+
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+
+          cd build
+          zip -qr SamGram-unsigned.ipa Payload
+
+    artifacts:
+      - build/SamGram-unsigned.ipa
+      - build/DerivedData/Build/Products/Release-iphoneos/*.app
+      - /tmp/xcodebuild_logs/*.log
