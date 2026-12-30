@@ -9,53 +9,73 @@ workflows:
       xcode: latest
 
     scripts:
-      - name: Generate Xcode project if needed
+      - name: Find Xcode project
         script: |
-          if [ ! -d "SamGram.xcodeproj" ]; then
-            if [ -f "project.yml" ] || [ -f "Project.yml" ]; then
-              brew install xcodegen
-              if [ -f "project.yml" ]; then
-                xcodegen generate --spec project.yml
-              else
-                xcodegen generate --spec Project.yml
-              fi
-            else
-              echo "ERROR: SamGram.xcodeproj or project.yml not found"
-              exit 1
-            fi
+          echo "Repository files:"
+          find . -maxdepth 5 \( \
+            -name "*.xcodeproj" -o \
+            -name "*.xcworkspace" -o \
+            -name "project.yml" -o \
+            -name "Project.yml" \
+          \) -print
+
+          PROJECT=$(find . -maxdepth 5 -name "*.xcodeproj" -type d | head -n 1)
+          SPEC=$(find . -maxdepth 5 \( -name "project.yml" -o -name "Project.yml" \) -type f | head -n 1)
+
+          if [ -z "$PROJECT" ] && [ -n "$SPEC" ]; then
+            brew install xcodegen
+            xcodegen generate --spec "$SPEC"
+            PROJECT=$(find . -maxdepth 5 -name "*.xcodeproj" -type d | head -n 1)
           fi
 
-      - name: Build unsigned iOS app
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: No Xcode project found."
+            exit 1
+          fi
+
+          echo "PROJECT=$PROJECT" >> "$CM_ENV"
+
+      - name: Build unsigned app
         script: |
+          PROJECT="$PROJECT"
+          SCHEME=$(xcodebuild -list -project "$PROJECT" | \
+            sed -n '/Schemes:/,$p' | \
+            grep -v 'Schemes:' | \
+            sed '/^[[:space:]]*$/d' | \
+            head -n 1 | xargs)
+
+          if [ -z "$SCHEME" ]; then
+            echo "ERROR: Scheme not found"
+            exit 1
+          fi
+
+          echo "Building scheme: $SCHEME"
+
           xcodebuild \
-            -project "SamGram.xcodeproj" \
-            -scheme "SamGram" \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
             build
 
-      - name: Package unsigned IPA
+      - name: Package IPA
         script: |
-          APP_PATH=$(find build/DerivedData/Build/Products/Release-iphoneos \
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos \
             -maxdepth 1 -name "*.app" -type d | head -n 1)
 
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: Compiled .app not found"
+          if [ -z "$APP" ]; then
+            echo "ERROR: App not found"
             exit 1
           fi
 
           mkdir -p build/Payload
-          cp -R "$APP_PATH" build/Payload/
-
+          cp -R "$APP" build/Payload/
           cd build
           zip -qr SamGram-unsigned.ipa Payload
 
     artifacts:
       - build/SamGram-unsigned.ipa
-      - build/DerivedData/Build/Products/Release-iphoneos/*.app
-      - /tmp/xcodebuild_logs/*.log
